@@ -172,6 +172,18 @@ td:last-child, th:last-child { text-align: right; }
 .chat-composer { display: flex; align-items: end; gap: 8px; }
 .chat-composer textarea { min-width: 0; }
 .domain-chat { width: min(100%, 940px); }
+.agent-upload-panel { width: min(100%, 940px); }
+.agent-upload-panel > summary > span { display: inline-flex; gap: 8px; align-items: center; vertical-align: middle; }
+.agent-upload-panel[open] > summary { margin-bottom: 14px; }
+.statement-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; color: var(--accent-dark); }
+.statement-picker input { flex: 1 1 250px; min-width: 0; }
+.statement-queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.statement-queue li { display: flex; align-items: center; gap: 6px; }
+.statement-queue-file { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.statement-queue-file[aria-pressed='true'] { background: var(--accent-pale); color: var(--accent-dark); }
+.statement-queue-file span { overflow-wrap: anywhere; min-width: 0; flex: 1 1 12ch; font-size: .82rem; }
+.statement-queue-file small { color: var(--muted); }
 .domain-chat-header { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 10px; }
 .domain-chat .conversation { min-height: 230px; max-height: 54vh; }
 .domain-chat .chat-composer label { flex: 1; min-width: 0; }

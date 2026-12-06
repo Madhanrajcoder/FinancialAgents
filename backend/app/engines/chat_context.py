@@ -3,20 +3,29 @@ from collections import defaultdict
 from datetime import date, timedelta
 from decimal import Decimal
 
+from ..ingestion.bank_statement import public_description
 from ..ingestion.indmoney_tax import is_us_tax_report
 from ..ingestion.news_fetcher import fetch_holding_news
 from ..ingestion.price_fetcher import PRICE_TABLE
 from ..store import StoreError
 from .math_engine import amount, display_decimal, fiscal_year_start, indmoney_portfolio, month_totals, portfolio_totals, tax_totals
+from .spending import known_category
 
 TAX_REFERENCE = {
     "holding_period": "The app estimates STCG and LTCG for records tagged as qualifying India-listed equity or equity-oriented funds using matched purchase lots. More than 12 months is long-term for eligible assets. Other asset classes and foreign holdings may follow different rules.",
     "filing_context": "For AY 2026-27 (FY 2025-26), ITR-2 can cover capital gains for individuals and HUFs without business or professional income. Some otherwise eligible residents can use ITR-1 with section 112A gains of up to ₹1.25 lakh. For FY 2026-27 onward use the rules and forms for the applicable tax year under the Income-tax Act, 2025.",
     "deductions_context": "80C and 80D amounts are user-tagged records. Eligibility depends on the applicable law, tax regime and supporting documents. Imported bank income is not necessarily taxable income.",
+    "preparation_steps": [
+        "Identify the relevant financial or tax year and determine which return form applies to the full financial situation.",
+        "Reconcile imported income and withholding with AIS and Form 26AS and obtain Form 16 or 16A where applicable.",
+        "Reconcile broker statements and purchase lots for capital gains, check applicable foreign schedules, and collect proof for any deductions being considered.",
+        "Review and validate the return on the e-filing portal, then verify it after submission.",
+    ],
     "sources": [
         "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/file-itr-2-online",
         "https://www.incometax.gov.in/iec/foportal/downloads/income-tax-returns",
         "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/objective-and-scope-new-act-faq",
+        "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/file-itr-2-online/itr-2-UM",
     ],
 }
 
@@ -32,12 +41,24 @@ def ledger_rows(store, user_id, token, day, entry_type, **filters):
 def budget_context(store, user_id, token, day, vault, question):
     rows = [row for row in ledger_rows(store, user_id, token, day, "in.(expense,income)") if not is_us_tax_report(row)]
     groups = defaultdict(list)
+    uncategorized = defaultdict(lambda: defaultdict(Decimal))
     for row in rows:
-        groups[row["txn_date"][:7]].append(row)
+        month = row["txn_date"][:7]
+        if row["entry_type"] == "expense":
+            category = row["metadata"].get("category")
+            if not category or str(category).strip().casefold() == "uncategorized":
+                description = public_description(row["symbol_or_merchant"])
+                category = known_category(description) or "Uncategorized"
+                row = {**row, "metadata": {**row["metadata"], "category": category}}
+                if category == "Uncategorized" and description != "Bank transaction":
+                    uncategorized[month][description] += amount(row)
+        groups[month].append(row)
     current = day.isoformat()[:7]
     last = (day.replace(day=1) - timedelta(days=1)).isoformat()[:7]
     requested = {month for month in re.findall(r"\b\d{4}-(?:0[1-9]|1[0-2])\b", question) if month in groups}
-    months = sorted({current, last, *sorted(groups, reverse=True)[:12], *sorted(requested, reverse=True)[:3]}, reverse=True)
+    latest_imported = max(groups, default=None)
+    focus = sorted(requested, reverse=True)[:3]
+    months = sorted({current, last, *sorted(groups, reverse=True)[:12], *focus}, reverse=True)
     threshold = vault.get("monthly_budget")
     summaries = []
     for month in months:
@@ -53,9 +74,16 @@ def budget_context(store, user_id, token, day, vault, question):
         categories = [{"category": name, "spent_inr": value,
                        "share_pct": display_decimal(exact_amounts[name] / total * 100) if total else None}
                       for name, value in category_totals[:20]]
+        transfers = exact_amounts.get("Transfers & savings", Decimal(0))
         summaries.append({**summary, "entry_count": len(entries), "categories": categories, "category_count": len(category_totals),
+                          "transfers_and_savings_inr": display_decimal(transfers),
+                          "spending_excluding_transfers_inr": display_decimal(total - transfers),
                           "first_record": entries[0]["txn_date"] if entries else None,
                           "last_record": entries[-1]["txn_date"] if entries else None})
+    review_months = {last, current, latest_imported, *focus} - {None}
+    review = [{"month": month, "description": description, "spent_inr": display_decimal(value)}
+              for month in sorted(review_months, reverse=True)
+              for description, value in sorted(uncategorized[month].items(), key=lambda item: (-item[1], item[0]))[:10]]
     try:
         watches = store.get(PRICE_TABLE, user_id=user_id, token=token, order="last_checked_at.desc.nullslast,id.asc", limit=15,
                             select="title,target_price,last_price,last_status,price_checked_at")
@@ -64,8 +92,10 @@ def budget_context(store, user_id, token, day, vault, question):
             raise
         watches = []
     return {
-        "as_of": day.isoformat(), "last_calendar_month": last, "monthly_budget_inr": str(threshold) if threshold is not None else None,
+        "as_of": day.isoformat(), "last_calendar_month": last, "latest_imported_month": latest_imported,
+        "monthly_budget_inr": str(threshold) if threshold is not None else None,
         "months": summaries, "months_with_imports": len([entries for entries in groups.values() if entries]),
+        "uncategorized_labels_for_suggestions": review,
         "price_watchlist": [{
             "title": item["title"], "target_inr": str(item["target_price"]) if item.get("target_price") is not None else None,
             "latest_inr": str(item["last_price"]) if item.get("last_price") is not None else None,
@@ -170,8 +200,10 @@ def itr_context(store, user_id, token, day, _vault, question):
         sales = report.pop("sales")
         income = defaultdict(Decimal)
         tagged_expenses = 0
+        record_dates = []
         for row in rows:
             if start.isoformat() <= row["txn_date"] <= end.isoformat():
+                record_dates.append(row["txn_date"])
                 if row["entry_type"] == "income" and not is_us_tax_report(row):
                     category = str(row["metadata"].get("category") or "Unclassified income")[:120]
                     income[category] += amount(row)
@@ -180,6 +212,8 @@ def itr_context(store, user_id, token, day, _vault, question):
         periods.append({
             **report, "from": start.isoformat(), "through": end.isoformat(), "sale_count": len(sales),
             "sales": list(reversed(sales[-25:])), "tagged_deduction_records": tagged_expenses,
+            "record_count": len(record_dates), "first_record": record_dates[0] if record_dates else None,
+            "last_record": record_dates[-1] if record_dates else None,
             "recorded_income_inr": display_decimal(sum(income.values(), Decimal(0))),
             "recorded_income_by_category_inr": {label: display_decimal(total)
                                                for label, total in sorted(income.items(), key=lambda item: (-item[1], item[0]))[:15]},

@@ -64,6 +64,11 @@ class DomainChatTests(unittest.TestCase):
         if path.startswith("rpc/"):
             body = json.loads(request.content)
             self.assertEqual(user, body["p_user_id"])
+            if path == "rpc/import_ledger":
+                self.assertEqual(user, self.first)
+                imported = [{**row, "id": str(uuid4())} for row in body["p_entries"]]
+                self.ledger.extend(imported)
+                return httpx.Response(200, json=len(imported))
             domain = body["p_domain"]
             self.assertIn(domain, {"budget", "portfolio", "itr"})
             thread = [item for item in self.messages if (item["user_id"], item["agent_domain"]) == (user, domain)]
@@ -175,6 +180,43 @@ class DomainChatTests(unittest.TestCase):
             response = client.post("/api/chat/budget", json={"question": "test"}, headers=headers)
             self.assertEqual(response.status_code, 422)
             self.assertIn("model API key in Vault", response.json()["detail"])
+
+    def test_two_statement_uploads_feed_scoped_budget_and_itr_guidance(self):
+        self.ledger.clear()
+        headers = {"Authorization": "Bearer first-token"}
+        columns = "txn_date,entry_type,symbol_or_merchant,amount,category,deduction\n"
+        files = [
+            columns + "2026-11-05,expense,Uber,250,,\n2026-11-09,expense,Studio ABCDE1234F,700,,\n",
+            columns + "2026-11-18,income,Salary,2000,Salary,\n2026-11-19,expense,Health premium,500,,80D\n",
+        ]
+        responses = {}
+
+        def reply(domain, _provider, _model, _key, _question, context, _history, _rules):
+            responses[domain] = context
+            return "Suggested next steps"
+
+        with (self.client() as client, patch("backend.app.main.today_ist", return_value=DAY),
+              patch("backend.app.main.answer_domain_chat", side_effect=reply)):
+            for document in files:
+                response = client.post("/api/uploads/statement", content=document.encode(), headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json()["imported"], 2)
+            for domain, question in (("budget", "Make my budget categories"), ("itr", "Guide me through ITR filing")):
+                response = client.post(f"/api/chat/{domain}", headers=headers, json={"question": question})
+                self.assertEqual(response.status_code, 200, response.text)
+
+        budget = responses["budget"]
+        self.assertEqual(budget["latest_imported_month"], "2026-11")
+        november = next(month for month in budget["months"] if month["month"] == "2026-11")
+        totals = {category["category"]: category["spent_inr"] for category in november["categories"]}
+        self.assertEqual(totals["Transport"], "250")
+        self.assertIn({"month": "2026-11", "description": "Studio", "spent_inr": "700"}, budget["uncategorized_labels_for_suggestions"])
+        self.assertNotIn("ABCDE1234F", str(budget))
+        itr = responses["itr"]
+        self.assertEqual(itr["tax_periods"][0]["80D_inr"], "500")
+        self.assertEqual(itr["tax_periods"][0]["record_count"], 2)
+        self.assertTrue(itr["indian_tax_reference"]["preparation_steps"])
+        self.assertNotIn("Studio", str(itr))
 
     def test_clear_rejects_a_reply_based_on_the_previous_thread(self):
         headers = {"Authorization": "Bearer first-token"}

@@ -23,7 +23,7 @@ HEADERS = {
 BANKS = {"hdfc bank": "hdfc", "icici bank": "icici", "state bank of india": "sbi", "axis bank": "axis"}
 ACCOUNT = re.compile(r"\b(?:account|a/c)\s*(?:number|no\.?|#)\s*[:=-]?\s*([\dxX*]{5,24})\b", re.I)
 DATE_START = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[ ./-](?:\d{1,2}|[A-Za-z]{3,9})[ ./-]\d{2,4})\b")
-PRIVATE_TEXT = re.compile(r"\b[\w.+-]+@[\w.-]+\b|\b[A-Z]{4}0[A-Z0-9]{6}\b|(?:\d[ -]?){6,}", re.I)
+PRIVATE_TEXT = re.compile(r"\b[\w.+-]+@[\w.-]+\b|\b[A-Z]{5}\d{4}[A-Z]\b|\b[A-Z]{4}0[A-Z0-9]{6}\b|(?:\d[ -]?){6,}", re.I)
 PDF_LABELS = {
     "date": r"(?:(?:transaction|txn\.?|tran\.?|value|posting|post|booking)\s+)?(?:date|dt\.?)",
     "name": r"(?:transaction\s+)?(?:narration|particulars|description|remarks|details)",

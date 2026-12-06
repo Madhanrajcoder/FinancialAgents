@@ -239,7 +239,7 @@ function Dashboard({ client, session, models }) {
       {page === 'activity' && <Ledger token={token} refreshKey={refreshKey} />}
       {page === 'statements' && <Statements token={token} onImport={() => refresh(key => key + 1)} />}
       {page === 'spending' && <SpendingReview token={token} />}
-      {page === 'chat' && <AgentChats token={token} onOpenVault={() => setPage('vault')} />}
+      {page === 'chat' && <AgentChats token={token} onOpenVault={() => setPage('vault')} onImport={() => refresh(key => key + 1)} />}
       {page === 'prices' && <PriceWatch token={token} />}
       {page === 'rules' && <AgentRules token={token} />}
       {page === 'vault' && <Vault token={token} models={models} onSave={() => refresh(key => key + 1)} />}
