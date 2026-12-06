@@ -24,6 +24,7 @@ from .engines.chat_context import CONTEXT_BUILDERS
 from .engines.portfolio_chat import answer_question, broker_delta_context, portfolio_context
 from .engines.portfolio_news import NewsUnavailable, company_name, fetch_company_news
 from .engines.spending import analyze_spending
+from .ingestion.indmoney_holdings import StatementExchangeRateRequired
 from .ingestion.price_fetcher import FETCH_TIMEOUT, PRICE_TABLE, Observation, ProductError, record_check, resolve_product_link
 from .ingestion.statement_parser import MAX_BYTES, StatementError, StatementReviewRequired, parse_csv, parse_pdf
 from .ingestion.statement_files import import_document
@@ -202,7 +203,7 @@ def create_app(settings=None, store=None):
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
                            allow_methods=["GET", "POST", "PATCH", "DELETE"],
-                           allow_headers=["Authorization", "Content-Type", "X-Statement-Password"])
+                           allow_headers=["Authorization", "Content-Type", "X-Statement-Password", "X-Statement-USD-INR"])
 
     @app.middleware("http")
     async def prevent_api_caching(request, call_next):
@@ -528,10 +529,14 @@ def create_app(settings=None, store=None):
                 statement = await run_in_threadpool(parse_pdf, content, password)
             else:
                 try:
-                    statement = await run_in_threadpool(import_document, content, password)
+                    usd_inr = request.headers.get("X-Statement-USD-INR")
+                    options = {"usd_inr": usd_inr} if usd_inr is not None else {}
+                    statement = await run_in_threadpool(import_document, content, password, **options)
                 except StatementReviewRequired as error:
                     draft = await run_in_threadpool(document_review, content, password)
                     return {"review": {**draft, "warnings": [str(error), *draft["warnings"]]}}
+        except StatementExchangeRateRequired as error:
+            return JSONResponse({"detail": str(error), "code": "statement_usd_inr_required"}, status_code=422)
         except StatementError as error:
             raise HTTPException(422, str(error)) from None
         except AgentError as error:

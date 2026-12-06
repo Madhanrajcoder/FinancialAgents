@@ -9,6 +9,7 @@ import httpx
 from ..engines.agent_runner import AgentError, model_text
 from .bank_statement import bank_number, parse_bank_pages, public_description, statement_date
 from .statement_files import book_sheets, decode_statement, file_kind
+from .indmoney_holdings import holdings_sheet
 from .indmoney_tax import us_tax_sheet
 from .statement_parser import StatementError, decimal_text, number
 
@@ -120,6 +121,8 @@ def document_review(content, password):
                           | {"row_key": f"local-{index}"} for index, row in enumerate(parsed.rows, start=1)]
     elif kind in {"xls", "xlsx"}:
         sheets = book_sheets(content, kind)
+        if holdings_sheet(sheets) is not None:
+            raise StatementError("Use Import statement for the INDmoney US holdings workbook to read the snapshot date, quantities and USD values.")
         if us_tax_sheet(sheets) is not None:
             raise StatementError("Use Import statement for the INDmoney US stocks tax workbook. It has dedicated sale and income sections.")
         lines = [" | ".join(row) for sheet in sheets for row in sheet]

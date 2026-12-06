@@ -221,7 +221,9 @@ def portfolio_totals(rows, day, threshold, outflow_limit, quotes=None):
             continue
         prices = quotes.get(metadata.get("market_symbol"))
         # Two genuine trading-session closes at the same quantity isolate price movement.
-        if current.get("source") == "indmoney" and len(history) > 1:
+        native_us_quotes = (len(history) > 1 and all(row["metadata"].get("currency") == "USD"
+                                                    and "ltp" in row["metadata"] for row in history[:2]))
+        if len(history) > 1 and (current.get("source") == "indmoney" or native_us_quotes):
             comparisons = [Decimal(row["metadata"]["ltp"]) for row in history[:2]]
         elif prices and quantity and quantity > 0 and prices[0][0] >= as_of:
             as_of, close = prices[0]

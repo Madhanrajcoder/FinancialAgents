@@ -19,6 +19,8 @@ function reviewCsv(rows, documentId) {
 export function Statements({ token, onImport }) {
   const [file, setFile] = useState(null)
   const [password, setPassword] = useState('')
+  const [usdInr, setUsdInr] = useState('')
+  const [needsRate, setNeedsRate] = useState(false)
   const [error, setError] = useState('')
   const [result, setResult] = useState(null)
   const [review, setReview] = useState(null)
@@ -26,7 +28,7 @@ export function Statements({ token, onImport }) {
   const [busy, setBusy] = useState('')
   const manualRows = useRef(0)
   const reviewPanel = useRef(null)
-  const canReview = Boolean(file && (review || error || busy === 'review' || busy === 'ai-review') && file.size <= 8 * 1024 * 1024)
+  const canReview = Boolean(file && !needsRate && (review || error || busy === 'review' || busy === 'ai-review') && file.size <= 8 * 1024 * 1024)
   const isPdf = file?.name.toLowerCase().endsWith('.pdf') || file?.type === 'application/pdf' || /pdf password|password for this pdf/i.test(error)
 
   useEffect(() => {
@@ -36,12 +38,15 @@ export function Statements({ token, onImport }) {
   function originalRequest() {
     const headers = { 'Content-Type': 'application/octet-stream' }
     if (password) headers['X-Statement-Password'] = encodeURIComponent(password)
+    if (needsRate && usdInr) headers['X-Statement-USD-INR'] = usdInr
     return { method: 'POST', body: file, headers }
   }
 
   function imported(value) {
     setResult(value)
     setPassword('')
+    setUsdInr('')
+    setNeedsRate(false)
     setReview(null)
     setRows([])
     onImport()
@@ -66,6 +71,11 @@ export function Statements({ token, onImport }) {
       else imported(response)
     } catch (err) {
       setError(err.message)
+      if (err.code === 'statement_usd_inr_required') {
+        setNeedsRate(true)
+        setReview(null)
+        setRows([])
+      }
     } finally {
       setBusy('')
     }
@@ -107,12 +117,17 @@ export function Statements({ token, onImport }) {
   return <>
     <div className="settings-layout">
       <form className="panel section-panel form-stack" onSubmit={submit}>
-        <div><h2>Import a statement</h2><p className="muted">Upload a bank or CAS PDF, Excel workbook (including Zerodha holdings and INDmoney US tax reports), CSV, TSV, OFX, QFX, or statement image up to 8 MB.</p></div>
+        <div><h2>Import a statement</h2><p className="muted">Upload a bank or CAS PDF, an Excel workbook such as a Zerodha or INDmoney report, CSV, TSV, OFX, QFX, or a statement image up to 8 MB.</p></div>
         <label className="file-field"><FileUp size={25} /><strong>{file ? file.name : 'Choose a statement'}</strong>
           <input aria-label="Statement file" type="file" required disabled={Boolean(busy)}
-            onChange={event => { setFile(event.target.files[0]); setPassword(''); setResult(null); setError(''); setReview(null); setRows([]) }} /></label>
+            onChange={event => {
+              setFile(event.target.files[0]); setPassword(''); setUsdInr(''); setNeedsRate(false)
+              setResult(null); setError(''); setReview(null); setRows([])
+            }} /></label>
         {isPdf && <label>PDF password <span className="muted">if required</span><input type="password" value={password} maxLength={256} autoComplete="off"
           onChange={event => setPassword(event.target.value)} /></label>}
+        {needsRate && <label>INR per 1 USD<input type="text" inputMode="decimal" required maxLength={17}
+          pattern="[0-9]{1,8}([.][0-9]{1,8})?" value={usdInr} onChange={event => setUsdInr(event.target.value)} /></label>}
         <Notice error={error}>{result && <>{result.imported} imported · {result.duplicates} already present{result.warnings.map(warning => <p key={warning}>{warning}</p>)}</>}</Notice>
         <button className="button primary align-start" disabled={!file || Boolean(busy)}><FileUp size={17} />
           {busy === 'import' ? 'Importing…' : 'Import statement'}</button>

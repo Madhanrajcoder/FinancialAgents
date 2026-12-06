@@ -9,6 +9,7 @@ from zipfile import BadZipFile, ZipFile
 from defusedxml.common import DefusedXmlException
 
 from .bank_statement import bank_columns, normalize_transactions
+from .indmoney_holdings import parse_indmoney_holdings
 from .indmoney_tax import parse_indmoney_tax
 from .kite_holdings import parse_kite_holdings
 from .statement_parser import MAX_ROWS, Statement, StatementError, number, parse_csv, parse_pdf
@@ -129,10 +130,14 @@ def book_sheets(content, kind):
     return xlsx_sheets(content) if kind == "xlsx" else xls_sheets(content)
 
 
-def parse_workbook(sheets):
+def parse_workbook(sheets, *, usd_inr=None):
     us_tax = parse_indmoney_tax(sheets)
     if us_tax is not None:
         return us_tax
+
+    us_holdings = parse_indmoney_holdings(sheets, usd_inr=usd_inr)
+    if us_holdings is not None:
+        return us_holdings
 
     kite = parse_kite_holdings(sheets)
     if kite is not None:
@@ -187,12 +192,12 @@ def ofx_field(text, key):
     return match[1].strip() if match else ""
 
 
-def import_document(content, password):
+def import_document(content, password, *, usd_inr=None):
     kind = file_kind(content)
     if kind == "pdf":
         return parse_pdf(content, password)
     if kind in {"xlsx", "xls"}:
-        return parse_workbook(book_sheets(content, kind))
+        return parse_workbook(book_sheets(content, kind), usd_inr=usd_inr)
     if kind == "image":
         # OCR-derived rows require approval even when a table layout was recognized.
         raise StatementError("Open a review to read your statement image and verify the recognized transactions.")

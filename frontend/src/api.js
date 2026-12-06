@@ -7,6 +7,7 @@ export async function api(path, token, options = {}) {
   if (!response.ok) {
     const error = new Error(body?.detail || 'The request could not be completed. Try again.')
     error.status = response.status
+    error.code = body?.code
     throw error
   }
   return body
